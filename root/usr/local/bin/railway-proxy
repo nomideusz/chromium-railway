@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Railway's port ($PORT, 3000) in front of Selkies (loopback, $CUSTOM_PORT).
+
+Up to the Selkies 2.3 base, nginx sat here and answered an unauthenticated
+/healthcheck, and services deployed from the repo keep that healthcheck path
+when they take an update. Selkies 2.3 serves the port itself, with no nginx,
+and asks for basic auth on /healthcheck. So this answers GET /healthcheck
+itself (200 while Selkies' own /api/health does, 502 otherwise) and relays
+every other connection byte for byte, WebSockets and the login included:
+Selkies still checks CUSTOM_USER / PASSWORD on all of it.
+"""
+import asyncio
+import os
+
+UPSTREAM = ("127.0.0.1", int(os.environ.get("CUSTOM_PORT") or 3002))
+PORT = int(os.environ.get("PORT") or 3000)
+BUF = 256 * 1024
+
+
+async def selkies_up():
+    try:
+        r, w = await asyncio.wait_for(asyncio.open_connection(*UPSTREAM), 5)
+        w.write(b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        await w.drain()
+        status = await asyncio.wait_for(r.readline(), 5)
+        w.close()
+        return status.split()[1:2] == [b"200"]
+    except (OSError, asyncio.TimeoutError, IndexError):
+        return False
+
+
+async def reply(w, code, body, head_only=False):
+    w.write(b"HTTP/1.1 %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n"
+            b"Cache-Control: no-store\r\nConnection: close\r\n\r\n%s"
+            % (code, len(body), b"" if head_only else body))
+    try:
+        await w.drain()
+    except OSError:
+        pass
+    w.close()
+
+
+async def pipe(r, w):
+    try:
+        while data := await r.read(BUF):
+            w.write(data)
+            await w.drain()
+        if w.can_write_eof():
+            w.write_eof()
+    except (OSError, asyncio.IncompleteReadError):
+        w.close()
+
+
+async def handle(cr, cw):
+    try:
+        first = await asyncio.wait_for(cr.readuntil(b"\n"), 60)
+    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        cw.close()
+        return
+    parts = first.split()
+    if len(parts) >= 2 and parts[0] in (b"GET", b"HEAD") and parts[1].split(b"?")[0] == b"/healthcheck":
+        if await selkies_up():
+            await reply(cw, b"200 OK", b"ok", parts[0] == b"HEAD")
+        else:
+            await reply(cw, b"502 Bad Gateway", b"Selkies is not answering yet", parts[0] == b"HEAD")
+        return
+    try:
+        ur, uw = await asyncio.open_connection(*UPSTREAM)
+    except OSError:
+        await reply(cw, b"502 Bad Gateway", b"The desktop is still starting. Reload in a few seconds.")
+        return
+    uw.write(first)
+    await asyncio.gather(pipe(cr, uw), pipe(ur, cw))
+    uw.close()
+    cw.close()
+
+
+async def main():
+    server = await asyncio.start_server(handle, port=PORT, reuse_address=True)  # every address, IPv4 and IPv6
+    async with server:
+        await server.serve_forever()
+
+
+asyncio.run(main())

@@ -6,14 +6,14 @@
 # s6-overlay's /init, which has to be PID 1 (hence exec).
 # The Selkies 2.3 base has no nginx, so the page is served by the image's own
 # python3 (/usr/local/bin/railway-gate-server), and it answers Railway's
-# healthcheck (/api/health) with the same 200.
+# healthcheck (/api/health, or /healthcheck) with the same 200.
 
 mem=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)
 case "$mem" in ''|max|*[!0-9]*) exec /init "$@" ;; esac
 [ "$mem" -ge $((900 * 1024 * 1024)) ] && exec /init "$@"
 
 app=${TITLE:-This desktop}
-port=${PORT:-${CUSTOM_PORT:-3000}}
+port=${PORT:-3000}
 mkdir -p /run/gate
 cat > /run/gate/index.html <<HTML
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

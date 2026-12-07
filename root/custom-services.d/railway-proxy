@@ -1,0 +1,3 @@
+#!/usr/bin/with-contenv sh
+# Railway's port in front of Selkies; see /usr/local/bin/railway-proxy.
+exec python3 /usr/local/bin/railway-proxy
