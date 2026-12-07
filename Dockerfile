@@ -1,4 +1,4 @@
-FROM linuxserver/chromium:05819f55-ls66
+FROM linuxserver/chromium:227704bc-ls67
 
 # Debian's security update reaches apt before LinuxServer's weekly rebuild does, so take it here.
 RUN apt-get update && apt-get install -y --only-upgrade chromium && rm -rf /var/lib/apt/lists/*
@@ -8,10 +8,11 @@ RUN apt-get update && apt-get install -y --only-upgrade chromium && rm -rf /var/
 # Railway's 61 MiB /dev/shm can't hold a 4K screen's buffers (black page, 2 GB too).
 ENV MAX_RES=3840x2160 RESOLUTION_LOCK_BELOW_MIB=always
 
-# ponytail: one custom-init script adds an unauthenticated /healthcheck
-# location for Railway's healthcheck prober; everything else is stock.
+# Since the Selkies 2.3 base (ls67) Selkies serves port 3000 itself, with no nginx in front:
+# it asks for CUSTOM_USER / PASSWORD (basic auth) on everything except its own GET /api/health,
+# which is the template's healthcheck path. Everything else is stock.
 COPY root/ /
-RUN chmod +x /railway-gate.sh /custom-cont-init.d/15-small-plan-resolution /custom-cont-init.d/20-healthcheck /custom-services.d/drop-file-cache /usr/local/bin/drop-file-cache
+RUN chmod +x /railway-gate.sh /custom-cont-init.d/15-small-plan-resolution /custom-services.d/drop-file-cache /usr/local/bin/drop-file-cache /usr/local/bin/railway-gate-server
 
 # Free plan (0.5 GB): serve a "needs 1 GB" page instead of starting the desktop (see railway-gate.sh).
 # There the browser opens but every real page is OOM-killed ("Error code 9") while the deploy looks healthy.
