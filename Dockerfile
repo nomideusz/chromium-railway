@@ -3,6 +3,15 @@ FROM linuxserver/chromium:227704bc-ls67
 # Debian's security update reaches apt before LinuxServer's weekly rebuild does, so take it here.
 RUN apt-get update && apt-get install -y --only-upgrade chromium && rm -rf /var/lib/apt/lists/*
 
+# Chromium runs on Xwayland instead of as a Wayland client. The Selkies 2.3.0 compositor doesn't keep a
+# Wayland client's popups on the screen (selkies-project/selkies#721): submenus opened off-screen and
+# a context menu near an edge was cut off. An X11 Chromium places its own menus. The wrapper is changed,
+# not CHROME_CLI, so services that keep an older CHROME_CLI get it too; CHROME_CLI comes later on the
+# command line, so --ozone-platform=wayland there switches back. The build fails if the base drops the line.
+RUN grep -q -- '--ozone-platform=wayland' /usr/bin/wrapped-chromium \
+ && sed -i 's/--ozone-platform=wayland/--ozone-platform=x11/' /usr/bin/wrapped-chromium \
+ && ! grep -q -- '--ozone-platform=wayland' /usr/bin/wrapped-chromium
+
 # MAX_RES capped the Xvfb screen on older X11 bases; this Wayland base ignores it.
 # 15-small-plan-resolution locks the desktop at 1920x1080 instead: on every plan, since
 # Railway's 61 MiB /dev/shm can't hold a 4K screen's buffers (black page, 2 GB too).
