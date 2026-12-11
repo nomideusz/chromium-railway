@@ -27,7 +27,8 @@ jobs:
         with:
           push: true
           platforms: linux/amd64
-          tags: ghcr.io/${{ github.repository }}:${{ env.SHORT_SHA }},ghcr.io/${{ github.repository }}:latest
+          # :latest only from main, so a test build of a branch leaves it alone.
+          tags: ghcr.io/${{ github.repository }}:${{ env.SHORT_SHA }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/{0}:latest', github.repository) || '' }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

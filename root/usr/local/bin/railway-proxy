@@ -6,8 +6,15 @@ Up to the Selkies 2.3 base, nginx sat here and answered an unauthenticated
 when they take an update. Selkies 2.3 serves the port itself, with no nginx,
 and asks for basic auth on /healthcheck. So this answers GET /healthcheck
 itself (200 while Selkies' own /api/health does, 502 otherwise) and relays
-every other connection byte for byte, WebSockets and the login included:
+every other request byte for byte, WebSockets and the login included:
 Selkies still checks CUSTOM_USER / PASSWORD on all of it.
+
+One request per connection: only the first request on a connection is looked
+at, so a plain HTTP exchange is relayed with "Connection: close" both ways and
+the connection ends with its response. Otherwise Railway's edge could reuse it
+and a later /healthcheck would reach Selkies and get its 401. A WebSocket
+upgrade is relayed untouched, and once Selkies answers 101 the connection is
+the stream's.
 """
 import asyncio
 import os
@@ -15,6 +22,7 @@ import os
 UPSTREAM = ("127.0.0.1", int(os.environ.get("CUSTOM_PORT") or 3002))
 PORT = int(os.environ.get("PORT") or 3000)
 BUF = 256 * 1024
+HOP = (b"connection", b"keep-alive", b"proxy-connection")
 
 
 async def selkies_up():
@@ -40,6 +48,31 @@ async def reply(w, code, body, head_only=False):
     w.close()
 
 
+async def read_head(r):
+    """Start line and header lines up to the blank line, as received."""
+    lines = [await r.readuntil(b"\n")]
+    while not lines[0].strip():  # blank lines before the start line are allowed
+        lines[0] = await r.readuntil(b"\n")
+    while True:
+        lines.append(await r.readuntil(b"\n"))
+        if not lines[-1].strip():
+            return lines
+
+
+def header(lines, name):
+    for line in lines[1:]:
+        k, _, v = line.partition(b":")
+        if k.strip().lower() == name:
+            return v.strip().lower()
+    return b""
+
+
+def closing(lines):
+    """The same head with its hop-by-hop connection headers replaced by Connection: close."""
+    kept = [l for l in lines[1:-1] if l.partition(b":")[0].strip().lower() not in HOP]
+    return b"".join([lines[0], *kept, b"Connection: close\r\n", lines[-1]])
+
+
 async def pipe(r, w):
     try:
         while data := await r.read(BUF):
@@ -53,11 +86,11 @@ async def pipe(r, w):
 
 async def handle(cr, cw):
     try:
-        first = await asyncio.wait_for(cr.readuntil(b"\n"), 60)
+        head = await asyncio.wait_for(read_head(cr), 60)
     except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
         cw.close()
         return
-    parts = first.split()
+    parts = head[0].split()
     if len(parts) >= 2 and parts[0] in (b"GET", b"HEAD") and parts[1].split(b"?")[0] == b"/healthcheck":
         if await selkies_up():
             await reply(cw, b"200 OK", b"ok", parts[0] == b"HEAD")
@@ -69,8 +102,24 @@ async def handle(cr, cw):
     except OSError:
         await reply(cw, b"502 Bad Gateway", b"The desktop is still starting. Reload in a few seconds.")
         return
-    uw.write(first)
-    await asyncio.gather(pipe(cr, uw), pipe(ur, cw))
+    upgrade = bool(header(head, b"upgrade"))
+    uw.write(b"".join(head) if upgrade else closing(head))
+    up = asyncio.ensure_future(pipe(cr, uw))
+    try:
+        while True:  # interim 1xx answers (100 Continue) pass as they are; 101 hands the connection over
+            resp = await read_head(ur)
+            code = resp[0].split()[1:2]
+            if code == [b"101"] or not code or not code[0].startswith(b"1"):
+                break
+            cw.write(b"".join(resp))
+        stream = code == [b"101"]
+        cw.write(b"".join(resp) if stream else closing(resp))
+        await pipe(ur, cw)
+        if stream:
+            await up
+    except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        pass
+    up.cancel()
     uw.close()
     cw.close()
 
