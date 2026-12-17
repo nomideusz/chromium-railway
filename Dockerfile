@@ -1,7 +1,12 @@
-FROM linuxserver/chromium:227704bc-ls67
+FROM linuxserver/chromium:45c7a9f0-ls68
 
 # Debian's security update reaches apt before LinuxServer's weekly rebuild does, so take it here.
-RUN apt-get update && apt-get install -y --only-upgrade chromium && rm -rf /var/lib/apt/lists/*
+# CHROMIUM_MIN is the version this build must reach (DSA-6705-1). Raise it with every Debian Chromium
+# update: the Actions layer cache otherwise reuses the old apt layer and ships the old Chromium (it
+# did on 12-11, still .129). The build fails if the image ends up older.
+ARG CHROMIUM_MIN=156.0.8078.149-1~deb13u1
+RUN apt-get update && apt-get install -y --only-upgrade chromium && rm -rf /var/lib/apt/lists/* \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' chromium)" ge "$CHROMIUM_MIN"
 
 # Chromium runs on Xwayland instead of as a Wayland client. The Selkies 2.3.0 compositor doesn't keep a
 # Wayland client's popups on the screen (selkies-project/selkies#721): submenus opened off-screen and
@@ -17,7 +22,7 @@ RUN grep -q -- '--ozone-platform=wayland' /usr/bin/wrapped-chromium \
 # Railway's 61 MiB /dev/shm can't hold a 4K screen's buffers (black page, 2 GB too).
 ENV MAX_RES=3840x2160 RESOLUTION_LOCK_BELOW_MIB=always
 
-# The Selkies 2.3 base (ls67) has no nginx: Selkies serves the desktop itself, asking for
+# The Selkies 2.3 base (ls67+) has no nginx: Selkies serves the desktop itself, asking for
 # CUSTOM_USER / PASSWORD (basic auth) on everything but its own GET /api/health, the template's
 # healthcheck path. It listens on loopback :3002 here, behind railway-proxy on Railway's port, which
 # relays it untouched and keeps answering the old /healthcheck path that services deployed from
