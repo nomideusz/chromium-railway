@@ -1,12 +1,19 @@
-FROM linuxserver/chromium:4e17f678-ls69
+FROM linuxserver/chromium:3444baf2-ls70
 
 # Debian's security update reaches apt before LinuxServer's weekly rebuild does, so take it here.
 # CHROMIUM_MIN is the version this build must reach. Raise it with every Debian Chromium
 # update: the Actions layer cache otherwise reuses the old apt layer and ships the old Chromium (it
-# did on 12-11, still .129). The build fails if the image ends up older.
+# did on 12-11, still .129). The build fails if the image ends up older. The sudo and passwd floors
+# do the same for Debian's fixes to CVE-2026-155025 and CVE-2026-150246.
 ARG CHROMIUM_MIN=156.0.8078.159-1~deb13u1
-RUN apt-get update && apt-get install -y --only-upgrade chromium && rm -rf /var/lib/apt/lists/* \
- && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' chromium)" ge "$CHROMIUM_MIN"
+ARG SUDO_MIN=1.9.16p2-3+deb13u9
+ARG PASSWD_MIN=1:4.17.5-0+deb13u1
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade sudo chromium \
+ && rm -rf /var/lib/apt/lists/* \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' chromium)" ge "$CHROMIUM_MIN" \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' sudo)" ge "$SUDO_MIN" \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge "$PASSWD_MIN"
 
 # Chromium runs on Xwayland instead of as a Wayland client. The Selkies 2.3.0 compositor doesn't keep a
 # Wayland client's popups on the screen (selkies-project/selkies#721): submenus opened off-screen and
